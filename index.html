@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>دوستی زون</title>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js"></script>
+<style>
+  body { font-family: Arial; margin: 20px; text-align: center; }
+  #chatApp { display: none; }
+  #rooms, #usersList { margin-bottom: 20px; }
+  #chat { border: 1px solid #ccc; height: 400px; overflow-y: scroll; padding: 10px; margin: 0 auto 10px; width: 80%; text-align:left; }
+  #message { width: 60%; padding:5px; }
+  #sendBtn, #createRoomBtn, #emojiBtn { padding: 6px 12px; }
+  .my-msg { color: blue; }
+  .other-msg { color: green; }
+  .online { color: green; font-weight: bold; }
+  .offline { color: red; font-weight: bold; }
+  #emojiPicker span { cursor: pointer; font-size: 20px; margin: 3px; }
+</style>
+</head>
+<body>
+
+<h2>دوستی زون</h2>
+<button id="loginBtn">Login with Gmail</button>
+<div id="user"></div>
+
+<div id="chatApp">
+  <h3>Online Users:</h3>
+  <div id="usersList"></div>
+  
+  <h3>Chat Rooms:</h3>
+  <div id="rooms"></div>
+  <input type="text" id="newRoomName" placeholder="New Room Name">
+  <button id="createRoomBtn">Create Room</button>
+  
+  <h3 id="currentRoom">Select a room</h3>
+  <div id="chat"></div>
+  <input type="text" id="message" placeholder="Type a message">
+  <button id="sendBtn">Send</button>
+  <button id="emojiBtn">😊</button>
+  <div id="emojiPicker" style="display:none;">
+    <span>😃</span> <span>😍</span> <span>😂</span> <span>😢</span> <span>😡</span> 
+    <span>👍</span> <span>👎</span> <span>🎉</span>
+  </div>
+</div>
+
+<script>
+  // ===== Firebase Config =====
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    projectId: "YOUR_PROJECT",
+    storageBucket: "YOUR_PROJECT.appspot.com",
+    messagingSenderId: "YOUR_SENDER_ID",
+    appId: "YOUR_APP_ID"
+  };
+
+  const app = firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth();
+  const db = firebase.firestore();
+
+  const loginBtn = document.getElementById('loginBtn');
+  const chatApp = document.getElementById('chatApp');
+  const userDiv = document.getElementById('user');
+  const usersList = document.getElementById('usersList');
+  const roomsDiv = document.getElementById('rooms');
+  const createRoomBtn = document.getElementById('createRoomBtn');
+  const newRoomName = document.getElementById('newRoomName');
+  const chatDiv = document.getElementById('chat');
+  const messageInput = document.getElementById('message');
+  const sendBtn = document.getElementById('sendBtn');
+  const currentRoomHeader = document.getElementById('currentRoom');
+  const emojiBtn = document.getElementById('emojiBtn');
+  const emojiPicker = document.getElementById('emojiPicker');
+
+  let currentUser = null;
+  let currentRoomId = null;
+
+  // ===== Login =====
+  loginBtn.onclick = () => {
+    const provider = new firebase.auth.GoogleAuthProvider();
+    auth.signInWithPopup(provider).then(result => {
+      currentUser = result.user;
+      userDiv.innerText = `Hello, ${currentUser.displayName}`;
+      chatApp.style.display = 'block';
+      loginBtn.style.display = 'none';
+      setUserOnline(true);
+      loadUsers();
+      loadRooms();
+    });
+  };
+
+  // ===== Online/Offline =====
+  function setUserOnline(status) {
+    if (!currentUser) return;
+    db.collection('users').doc(currentUser.uid).set({
+      name: currentUser.displayName,
+      online: status
+    });
+    window.addEventListener('beforeunload', () => {
+      db.collection('users').doc(currentUser.uid).set({ name: currentUser.displayName, online: false });
+    });
+  }
+
+  // ===== Load Online Users =====
+  function loadUsers() {
+    db.collection('users').onSnapshot(snapshot => {
+      usersList.innerHTML = '';
+      snapshot.forEach(doc => {
+        const u = doc.data();
+        const status = u.online ? 'online' : 'offline';
+        usersList.innerHTML += `<p>${u.name} - <span class="${status}">${status}</span></p>`;
+      });
+    });
+  }
+
+  // ===== Load Chat Rooms =====
+  function loadRooms() {
+    db.collection('rooms').onSnapshot(snapshot => {
+      roomsDiv.innerHTML = '';
+      snapshot.forEach(doc => {
+        const room = doc.data();
+        roomsDiv.innerHTML += `<p><button onclick="joinRoom('${doc.id}','${room.name}')">${room.name}</button></p>`;
+      });
+    });
+  }
+
+  // ===== Create Room =====
+  createRoomBtn.onclick = () => {
+    const name = newRoomName.value.trim();
+    if (!name) return;
+    db.collection('rooms').add({ name: name });
+    newRoomName.value = '';
+  };
+
+  // ===== Join Room =====
+  window.joinRoom = (roomId, roomName) => {
+    currentRoomId = roomId;
+    currentRoomHeader.innerText = `Room: ${roomName}`;
+    loadMessages(roomId);
+  };
+
+  // ===== Load Messages =====
+  function loadMessages(roomId) {
+    db.collection('rooms').doc(roomId).collection('messages').orderBy('timestamp')
+      .onSnapshot(snapshot => {
+        chatDiv.innerHTML = '';
+        snapshot.forEach(doc => {
+          const msg = doc.data();
+          const className = msg.uid === currentUser.uid ? 'my-msg' : 'other-msg';
+          chatDiv.innerHTML += `<p class="${className}"><strong>${msg.user}:</strong> ${msg.text}</p>`;
+          chatDiv.scrollTop = chatDiv.scrollHeight;
+        });
+      });
+  }
+
+  // ===== Send Message =====
+  sendBtn.onclick = () => {
+    const text = messageInput.value.trim();
+    if (!text || !currentRoomId) return;
+    db.collection('rooms').doc(currentRoomId).collection('messages').add({
+      text: text,
+      user: currentUser.displayName,
+      uid: currentUser.uid,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    messageInput.value = '';
+  };
+
+  // ===== Emoji Support =====
+  emojiBtn.onclick = () => {
+    emojiPicker.style.display = emojiPicker.style.display === 'none' ? 'block' : 'none';
+  };
+  emojiPicker.querySelectorAll('span').forEach(emoji => {
+    emoji.addEventListener('click', () => {
+      messageInput.value += emoji.innerText;
+      emojiPicker.style.display = 'none';
+      messageInput.focus();
+    });
+  });
+</script>
+</body>
+</html>
